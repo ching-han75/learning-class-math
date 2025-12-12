@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>分配律大師：終極合輯版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f8fafc;
+            user-select: none;
+            touch-action: none;
+        }
+        .math-input {
+            border: 2px solid #cbd5e1;
+            border-radius: 8px;
+            text-align: center;
+            font-weight: bold;
+            color: #334155;
+            transition: all 0.2s;
+        }
+        .math-input:focus {
+            outline: none;
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+        }
+        .math-input.correct {
+            border-color: #22c55e;
+            background-color: #f0fdf4;
+            color: #15803d;
+        }
+        .math-input.error {
+            border-color: #ef4444;
+            background-color: #fef2f2;
+            animation: shake 0.4s cubic-bezier(.36,.07,.19,.97) both;
+        }
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-1px, 0, 0); }
+            20%, 80% { transform: translate3d(2px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+            40%, 60% { transform: translate3d(4px, 0, 0); }
+        }
+        @keyframes pop {
+            0% { transform: scale(0); opacity: 0; }
+            70% { transform: scale(1.1); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-pop { animation: pop 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+        .tab-btn { transition: all 0.2s; }
+        .tab-btn.active-add { background-color: #3b82f6; color: white; transform: translateY(-2px); box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.5); }
+        .tab-btn.active-sub { background-color: #f43f5e; color: white; transform: translateY(-2px); box-shadow: 0 4px 6px -1px rgba(244, 63, 94, 0.5); }
+        .cursor-grab { cursor: grab; }
+        .cursor-grab:active { cursor: grabbing; }
+        .cursor-scissor { cursor: ew-resize; } /* 減法剪刀游標 */
+        .home-card { transition: all 0.3s ease; }
+        .home-card:hover { transform: translateY(-5px); }
+        .nav-btn { transition: all 0.1s; }
+        .nav-btn:active { transform: scale(0.95); }
+    </style>
+</head>
+<body>
+
+<div id="root"></div>
+
+<script type="text/babel">
+
+const { useState, useEffect, useRef, useCallback } = React;
+
+// ==========================================
+// 音效系統
+// ==========================================
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+const playSound = (type) => {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gainNode = audioCtx.createGain();
+    osc.connect(gainNode);
+    gainNode.connect(audioCtx.destination);
+
+    if (type === 'correct') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(523.25, audioCtx.currentTime); 
+        osc.frequency.setValueAtTime(659.25, audioCtx.currentTime + 0.1); 
+        gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.4);
+    } else {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(150, audioCtx.currentTime); 
+        osc.frequency.linearRampToValueAtTime(100, audioCtx.currentTime + 0.3);
+        gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+        gainNode.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.3);
+    }
+};
+
+// ==========================================
+// 資料庫
+// ==========================================
+
+// --- 加法教學資料 (4題) ---
+const ADD_TEACHING = [
+    {
+        id: 'ta1', type: 'add', title: "餅乾派對",
+        desc: "一包點心有 3 塊星形餅乾和 5 塊笑臉餅乾。老師買了 4 包，請問共有多少塊餅乾？",
+        itemA: { count: 3, color: "#F59E0B", shape: "star", name: "星星" },
+        itemB: { count: 5, color: "#8B5CF6", shape: "smiley", name: "笑臉" },
+        bagCount: 4
+    },
+    {
+        id: 'ta2', type: 'add', title: "水果禮盒",
+        desc: "一個禮盒裝了 4 顆紅蘋果和 2 顆青蘋果。媽媽買了 3 盒，請問共有多少顆蘋果？",
+        itemA: { count: 4, color: "#EF4444", shape: "circle", name: "紅蘋果" },
+        itemB: { count: 2, color: "#22C55E", shape: "circle", name: "青蘋果" },
+        bagCount: 3
+    },
+    {
+        id: 'ta3', type: 'add', title: "文具套裝",
+        desc: "一個文具組包含 2 個橡皮擦和 3 個削筆器。班長買了 5 組，請問共有多少個文具？",
+        itemA: { count: 2, color: "#EF4444", shape: "square", name: "橡皮擦" },
+        itemB: { count: 3, color: "#3B82F6", shape: "circle", name: "削筆器" },
+        bagCount: 5
+    },
+    {
+        id: 'ta4', type: 'add', title: "寶石收藏",
+        desc: "一個袋子裡有 4 顆紅寶石和 1 顆藍寶石。探險家找到了 6 袋，請問共有多少顆寶石？",
+        itemA: { count: 4, color: "#DC2626", shape: "diamond", name: "紅寶石" },
+        itemB: { count: 1, color: "#2563EB", shape: "diamond", name: "藍寶石" },
+        bagCount: 6
+    }
+];
+
+const ADD_PRACTICE = [
+    { id: 'ap1', type: 'add', title: "水果籃", desc: "一個禮盒裝了4顆紅蘋果，和2顆青蘋果。媽媽買了3盒，共有多少顆蘋果？", itemA: { count: 4, color: "#EF4444", shape: "circle" }, itemB: { count: 2, color: "#22C55E", shape: "circle" }, bagCount: 3 },
+    { id: 'ap2', type: 'add', title: "寶石袋", desc: "一個袋子裡有6顆藍寶石，和4顆紅寶石。探險家找到了2袋，共有多少顆寶石？", itemA: { count: 6, color: "#3B82F6", shape: "diamond" }, itemB: { count: 4, color: "#EC4899", shape: "diamond" }, bagCount: 2 },
+    { id: 'ap3', type: 'add', title: "餅乾包", desc: "一包有3塊星形餅乾，和5塊笑臉餅乾。買了4包，共有多少塊？", itemA: { count: 3, color: "#F59E0B", shape: "star" }, itemB: { count: 5, color: "#8B5CF6", shape: "smiley" }, bagCount: 4 }
+];
+
+// --- 減法教學資料 (4題) ---
+const SUB_TEACHING = [
+    {
+        id: 'ts1', type: 'sub', title: "文具大戰",
+        desc: "紅筆一盒有 10 枝，藍筆一盒有 6 枝。老師各買了 3 盒，請問紅筆比藍筆多幾枝？",
+        itemA: { count: 10, color: "#EF4444", icon: "✏️", name: "紅筆" },
+        itemB: { count: 6, color: "#3B82F6", icon: "🖊️", name: "藍筆" },
+        bagCount: 3
+    },
+    {
+        id: 'ts2', type: 'sub', title: "水果裝箱",
+        desc: "大箱蘋果有 12 顆，小箱蘋果有 8 顆。老闆各進貨 4 箱，請問大箱的總數比小箱多幾顆？",
+        itemA: { count: 12, color: "#F87171", icon: "🍎", name: "大箱" },
+        itemB: { count: 8, color: "#4ADE80", icon: "🍏", name: "小箱" },
+        bagCount: 4
+    },
+    {
+        id: 'ts3', type: 'sub', title: "糖果分享",
+        desc: "每袋金幣巧克力有 8 個，每袋銀幣巧克力有 5 個。哥哥各買了 5 袋，請問金幣比銀幣多幾個？",
+        itemA: { count: 8, color: "#F59E0B", icon: "🪙", name: "金幣" },
+        itemB: { count: 5, color: "#94A3B8", icon: "⚪", name: "銀幣" },
+        bagCount: 5
+    },
+    {
+        id: 'ts4', type: 'sub', title: "貼紙收集",
+        desc: "一本恐龍貼紙簿有 15 張，一本汽車貼紙簿有 10 張。弟弟各買了 2 本，請問恐龍貼紙比汽車貼紙多幾張？",
+        itemA: { count: 15, color: "#10B981", icon: "🦖", name: "恐龍" },
+        itemB: { count: 10, color: "#3B82F6", icon: "🚗", name: "汽車" },
+        bagCount: 2
+    }
+];
+
+const SUB_PRACTICE = [
+    { id: 'p1', type: 'sub', title: "積木高塔", desc: "紅色積木塔高8公分，藍色積木塔高4公分，如果各疊3座塔，總高度相差幾公分？", itemA: { count: 8, color: "#EF4444", icon: "🧱" }, itemB: { count: 4, color: "#3B82F6", icon: "🧱" }, bagCount: 3 },
+    { id: 'p2', type: 'sub', title: "跑步訓練", desc: "兩位體育選手，小涵一天跑12圈，小琳一天跑20圈，連續訓練3天，兩人總共相差幾圈?", itemA: { count: 20, color: "#EA580C", icon: "🏃" }, itemB: { count: 12, color: "#475569", icon: "🏃" }, bagCount: 3 },
+    { id: 'p3', type: 'sub', title: "摺紙星星", desc: "經過5小時的努力，每小時摺8顆星星的小美，比每小時摺12顆星星的小明少摺了幾顆星星?", itemA: { count: 12, color: "#60A5FA", icon: "⭐" }, itemB: { count: 8, color: "#F472B6", icon: "⭐" }, bagCount: 5 },
+    { id: 'p4', type: 'sub', title: "手鍊製作", desc: "製作一條紅手鍊需要22顆紅寶石，製作一條黃手鍊需要14顆金珠子，媽媽紅、黃手鍊各做了3條，紅寶石比金珠子多用了幾顆？", itemA: { count: 22, color: "#DC2626", icon: "💎" }, itemB: { count: 14, color: "#EAB308", icon: "🌕" }, bagCount: 3 },
+    { id: 'p5', type: 'sub', title: "花園種植", desc: "玫瑰花每排種15株，鬱金香每排種9株，兩種花各種5排，請問玫瑰花與鬱金香多幾株?", itemA: { count: 15, color: "#E11D48", icon: "🌹" }, itemB: { count: 9, color: "#F59E0B", icon: "🌷" }, bagCount: 5 },
+    { id: 'p6', type: 'sub', title: "圖書借閱", desc: "五年級每班借30本書，四年級每班借25本書，如果兩個年級都各有4班，五年級比四年級多借幾本書？", itemA: { count: 30, color: "#4F46E5", icon: "📘" }, itemB: { count: 25, color: "#059669", icon: "📗" }, bagCount: 4 },
+    { id: 'p7', type: 'sub', title: "餅乾烘焙", desc: "今天做了3批餅乾，每批包含16片巧克力口味和10片牛奶口味，請問今天的巧克力口味餅乾比牛奶口味餅乾多了幾片?", itemA: { count: 16, color: "#78350F", icon: "🍪" }, itemB: { count: 10, color: "#FDE68A", icon: "🥯" }, bagCount: 3 },
+    { id: 'p8', type: 'sub', title: "包水餃", desc: "爸爸分鐘可以包8個水餃，媽媽每分鐘可以包6個水餃，計時5分鐘，爸爸比媽媽多包幾個水餃？", itemA: { count: 8, color: "#D97706", icon: "🥟" }, itemB: { count: 6, color: "#65A30D", icon: "🥟" }, bagCount: 5 },
+    { id: 'p9', type: 'sub', title: "飲料進貨", desc: "紅茶每箱24瓶，綠茶每箱18瓶，便利商店各進貨3箱，請問紅茶比綠茶多幾瓶？", itemA: { count: 24, color: "#B91C1C", icon: "🥤" }, itemB: { count: 18, color: "#15803D", icon: "🍵" }, bagCount: 3 },
+    { id: 'p10', type: 'sub', title: "撲滿存錢", desc: "小豬撲滿每天存50元，小貓撲滿每天存30元，存了4天後，小豬撲滿比小貓撲滿多幾元？", itemA: { count: 50, color: "#DB2777", icon: "🐷" }, itemB: { count: 30, color: "#CA8A04", icon: "🐱" }, bagCount: 4 }
+];
+
+const PRAISE_STICKERS = ["🌟", "🏆", "💯", "🎉", "🌈", "🚀"];
+const ENCOURAGE_TEXTS = ["再試一次！", "別灰心，你可以的！", "看清楚題目喔！", "加油，差一點點！"];
+
+// ==========================================
+// 繪圖 Helper Functions
+// ==========================================
+const drawShape = (ctx, x, y, shape, color, size) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    if (shape === 'star') {
+        const spikes = 5;
+        const outerRadius = size;
+        const innerRadius = size / 2;
+        let rot = Math.PI / 2 * 3;
+        let cx = x, cy = y;
+        let step = Math.PI / spikes;
+        ctx.moveTo(cx, cy - outerRadius);
+        for (let i = 0; i < spikes; i++) {
+            cx = x + Math.cos(rot) * outerRadius;
+            cy = y + Math.sin(rot) * outerRadius;
+            ctx.lineTo(cx, cy);
+            rot += step;
+            cx = x + Math.cos(rot) * innerRadius;
+            cy = y + Math.sin(rot) * innerRadius;
+            ctx.lineTo(cx, cy);
+            rot += step;
+        }
+        ctx.lineTo(x, y - outerRadius);
+        ctx.fill();
+    } else if (shape === 'smiley' || shape === 'circle') {
+        ctx.arc(x, y, size, 0, Math.PI * 2);
+        ctx.fill();
+        if(shape === 'smiley') {
+            ctx.fillStyle = "#FFF"; 
+            ctx.beginPath(); ctx.arc(x-3, y-2, 1.5, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(x+3, y-2, 1.5, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(x, y+2, 4, 0, Math.PI, false); ctx.stroke();
+        }
+    } else if (shape === 'diamond') {
+        ctx.moveTo(x, y - size);
+        ctx.lineTo(x + size, y);
+        ctx.lineTo(x, y + size);
+        ctx.lineTo(x - size, y);
+        ctx.fill();
+    } else if (shape === 'square') {
+        ctx.rect(x - size, y - size, size * 2, size * 2);
+        ctx.fill();
+    }
+    ctx.closePath();
+};
+
+const drawBag = (ctx, x, y, width, height, type, contentA, contentB, scale = 1, opacity = 1) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    ctx.globalAlpha = opacity;
+    
+    // 袋子
+    ctx.beginPath();
+    ctx.rect(-width/2, -height/2, width, height);
+    if (type === 'A') { ctx.fillStyle = `${contentA.color}33`; ctx.strokeStyle = contentA.color; }
+    else if (type === 'B') { ctx.fillStyle = `${contentB.color}33`; ctx.strokeStyle = contentB.color; }
+    else { ctx.fillStyle = "rgba(147, 51, 234, 0.2)"; ctx.strokeStyle = "#9333EA"; }
+    ctx.lineWidth = 3; ctx.fill(); ctx.stroke();
+
+    // 內容物
+    const drawContent = (item, startY) => {
+        const cols = 3;
+        const spacing = 18;
+        const offsetX = -((Math.min(item.count, cols) - 1) * spacing) / 2;
+        for(let i=0; i<item.count; i++) {
+            const row = Math.floor(i/cols);
+            const col = i%cols;
+            drawShape(ctx, offsetX + col*spacing, startY + row*spacing, item.shape, item.color, 7);
+        }
+    };
+
+    if (type === 'A' || type === 'merged') drawContent(contentA, type==='merged' ? -30 : -10);
+    if (type === 'B' || type === 'merged') drawContent(contentB, type==='merged' ? 20 : -10);
+
+    // 標籤
+    ctx.fillStyle = "#333"; ctx.font = "bold 14px Arial"; ctx.textAlign = "center";
+    if (type === 'A') ctx.fillText(contentA.count, 0, height/2 + 15);
+    else if (type === 'B') ctx.fillText(contentB.count, 0, height/2 + 15);
+    else ctx.fillText(`${contentA.count}+${contentB.count}`, 0, height/2 + 15);
+
+    ctx.restore();
+};
+
+const drawSubBox = (ctx, x, y, width, height, count, color, icon, isDimmed) => {
+    ctx.save();
+    if (isDimmed) { ctx.globalAlpha = 0.2; ctx.fillStyle = "#e2e8f0"; ctx.strokeStyle = "#cbd5e1"; }
+    else { ctx.globalAlpha = 1.0; ctx.fillStyle = `${color}22`; ctx.strokeStyle = color; }
+    ctx.beginPath(); ctx.roundRect(x, y, width, height, 8); ctx.fill(); ctx.lineWidth = 2; ctx.stroke();
+    if (!isDimmed) {
+        ctx.fillStyle = "#333"; ctx.font = "16px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        const w = width/count;
+        for(let i=0; i<count; i++) ctx.fillText(icon, x + w*i + w/2, y + height/2);
+    }
+    ctx.restore();
+};
+
+// ==========================================
+// Canvas Components
+// ==========================================
+
+// 加法 Canvas (合併)
+const AdditionCanvas = ({ mode, qData, triggerAnim, onAnimEnd, allowInteract, onStatsUpdate }) => {
+    const canvasRef = useRef(null);
+    const [bags, setBags] = useState([]);
+    const [dragId, setDragId] = useState(null);
+
+    // Init Bags
+    useEffect(() => {
+        const newBags = [];
+        const gap = 130;
+        const startX = 80;
+        // 使用 qData.id 來生成 key，避免切換題目時狀態殘留
+        for(let i=0; i<qData.bagCount; i++) {
+            newBags.push({ id: `A-${i}`, type: 'A', x: startX+i*gap, y: 100, baseX: startX+i*gap, baseY: 100, merged: false });
+            newBags.push({ id: `B-${i}`, type: 'B', x: startX+i*gap, y: 250, baseX: startX+i*gap, baseY: 250, merged: false });
+        }
+        setBags(newBags);
+    }, [qData]);
+
+    // Report Stats on Change
+    useEffect(() => {
+        if(onStatsUpdate) {
+            // Count merged vs unmerged
+            const mergedCount = bags.filter(b => b.type === 'merged').length;
+            const unmergedBags = bags.filter(b => b.type === 'B' && !b.merged).length;
+            const unmergedA = bags.filter(b => b.type === 'A' && !b.merged).length; // Should be same as B theoretically if 1:1
+            
+            // Stats logic: 
+            // Total bags = qData.bagCount
+            // Merged = mergedCount
+            // Unmerged = qData.bagCount - mergedCount
+            onStatsUpdate({
+                merged: mergedCount,
+                unmerged: qData.bagCount - mergedCount,
+                total: qData.bagCount
+            });
+        }
+    }, [bags, qData, onStatsUpdate]);
+
+    // Auto Animation (Practice Mode)
+    useEffect(() => {
+        if(triggerAnim) {
+            let progress = 0;
+            const animate = () => {
+                progress += 0.05;
+                setBags(prev => {
+                    let allMerged = true;
+                    const next = prev.map(b => {
+                        if(b.type === 'B' && !b.merged) {
+                            allMerged = false;
+                            const target = prev.find(a => a.type === 'A' && a.id.split('-')[1] === b.id.split('-')[1]);
+                            const dx = target.x - b.x;
+                            const dy = target.y - b.y;
+                            if(Math.hypot(dx, dy) < 5) return { ...b, x: target.x, y: target.y, merged: true };
+                            return { ...b, x: b.x + dx*0.1, y: b.y + dy*0.1 };
+                        }
+                        return b;
+                    });
+                    if(allMerged) {
+                        const final = [];
+                        for(let i=0; i<qData.bagCount; i++) {
+                            final.push({ id: `M-${i}`, type: 'merged', x: 80+i*130, y: 100 });
+                        }
+                        if(onAnimEnd) onAnimEnd();
+                        return final;
+                    }
+                    requestAnimationFrame(animate);
+                    return next;
+                });
+            };
+            animate();
+        }
+    }, [triggerAnim]);
+
+    // Render
+    useEffect(() => {
+        const ctx = canvasRef.current.getContext('2d');
+        const render = () => {
+            ctx.clearRect(0,0,600,400);
+            // Draw lines for visual connection (optional, skip for clean look)
+            
+            // Sort to draw dragged on top
+            const sortedBags = [...bags].sort((a, b) => a.id === dragId ? 1 : -1);
+
+            sortedBags.forEach(b => {
+                // If B is merged, don't draw it separate (handled by merged type or logic below)
+                if (b.merged && b.type === 'B') return; 
+                // If A is target of merge, check if it should be replaced by 'merged' type bag
+                // In my logic above, I replace A and B with 'merged' type upon completion of drag.
+                
+                const w = b.type==='merged'?90:70;
+                const h = b.type==='merged'?120:70;
+                drawBag(ctx, b.x, b.y, w, h, b.type, qData.itemA, qData.itemB);
+            });
+            requestAnimationFrame(render);
+        };
+        render();
+    }, [bags, qData, dragId]);
+
+    // Interact
+    const handleStart = (e) => {
+        if(!allowInteract) return;
+        const rect = canvasRef.current.getBoundingClientRect();
+        const ex = e.touches ? e.touches[0].clientX : e.clientX;
+        const ey = e.touches ? e.touches[0].clientY : e.clientY;
+        const x = (ex - rect.left) * (600/rect.width);
+        const y = (ey - rect.top) * (400/rect.height);
+        
+        const clicked = bags.find(b => b.type === 'B' && !b.merged && Math.hypot(x-b.x, y-b.y) < 40);
+        if(clicked) setDragId(clicked.id);
+    };
+
+    const handleMove = (e) => {
+        if(!dragId) return;
+        const rect = canvasRef.current.getBoundingClientRect();
+        const ex = e.touches ? e.touches[0].clientX : e.clientX;
+        const ey = e.touches ? e.touches[0].clientY : e.clientY;
+        const x = (ex - rect.left) * (600/rect.width);
+        const y = (ey - rect.top) * (400/rect.height);
+        setBags(prev => prev.map(b => b.id===dragId ? {...b, x, y} : b));
+    };
+
+    const handleEnd = () => {
+        if(!dragId) return;
+        const dragged = bags.find(b => b.id === dragId);
+        // Find corresponding A
+        const idx = dragged.id.split('-')[1];
+        const targetA = bags.find(b => b.type === 'A' && b.id === `A-${idx}`);
+        
+        if(targetA && Math.hypot(targetA.x-dragged.x, targetA.y-dragged.y) < 60) {
+            // Merge!
+            setBags(prev => {
+                // Remove A and B, add Merged
+                const others = prev.filter(b => b.id !== dragId && b.id !== targetA.id);
+                return [...others, { id: `M-${idx}`, type: 'merged', x: targetA.x, y: targetA.y, merged: true }];
+            });
+        } else {
+            // Snap back
+            setBags(prev => prev.map(b => b.id===dragId ? {...b, x:b.baseX, y:b.baseY} : b));
+        }
+        setDragId(null);
+    };
+
+    return <canvas ref={canvasRef} width={600} height={400} className="w-full bg-white rounded-xl border cursor-grab active:cursor-grabbing"
+        onMouseDown={handleStart} onMouseMove={handleMove} onMouseUp={handleEnd} onMouseLeave={handleEnd}
+        onTouchStart={handleStart} onTouchMove={handleMove} onTouchEnd={handleEnd}
+    />;
+};
+
+// 減法 Canvas (切開)
+const SubtractionCanvas = ({ mode, qData, triggerAnim, onAnimEnd, allowInteract, onStatsUpdate }) => {
+    const canvasRef = useRef(null);
+    const [scissors, setScissors] = useState([]);
+    const [dragIdx, setDragIdx] = useState(null);
+
+    // Init Logic
+    useEffect(() => {
+        const init = [];
+        for(let i=0; i<qData.bagCount; i++) init.push({x: 50, isCut: false});
+        setScissors(init);
+    }, [qData]);
+
+    // Report Stats
+    useEffect(() => {
+        if(onStatsUpdate) {
+            const cutCount = scissors.filter(s => s.isCut).length;
+            onStatsUpdate({
+                cut: cutCount,
+                uncut: qData.bagCount - cutCount,
+                total: qData.bagCount
+            });
+        }
+    }, [scissors, qData, onStatsUpdate]);
+
+    // Auto Anim
+    useEffect(() => {
+        if(triggerAnim) {
+            let p = 0;
+            const targetX = 50 + qData.itemB.count * (350/Math.max(qData.itemA.count, qData.itemB.count));
+            const anim = () => {
+                p += 5;
+                setScissors(prev => prev.map(s => ({ x: Math.min(s.x+5, targetX), isCut: s.x+5 >= targetX })));
+                if(p < 400) requestAnimationFrame(anim); 
+                else if(onAnimEnd) onAnimEnd();
+            };
+            anim();
+        }
+    }, [triggerAnim]);
+
+    const targetX = 50 + qData.itemB.count * (350/Math.max(qData.itemA.count, qData.itemB.count));
+
+    // Render
+    useEffect(() => {
+        const ctx = canvasRef.current.getContext('2d');
+        const render = () => {
+            ctx.clearRect(0,0,600,400);
+            const rowH = 40; 
+            const unitW = 350 / Math.max(qData.itemA.count, qData.itemB.count);
+            const wA = qData.itemA.count * unitW;
+            const wB = qData.itemB.count * unitW;
+            
+            // Layout Calc
+            const groupH = rowH*2 + 10;
+            const totalH = qData.bagCount * groupH + (qData.bagCount-1)*40;
+            const startY = (400 - totalH)/2;
+
+            for(let i=0; i<qData.bagCount; i++) {
+                const gy = startY + i*(groupH+40);
+                const cutState = scissors[i] || {x:50, isCut:false};
+                const isCut = cutState.isCut;
+
+                // Box A
+                if(isCut) {
+                    drawSubBox(ctx, 50, gy, wB, rowH, qData.itemB.count, qData.itemA.color, qData.itemA.icon, true);
+                    drawSubBox(ctx, 50+wB, gy, wA-wB, rowH, qData.itemA.count-qData.itemB.count, qData.itemA.color, qData.itemA.icon, false);
+                } else {
+                    drawSubBox(ctx, 50, gy, wA, rowH, qData.itemA.count, qData.itemA.color, qData.itemA.icon, false);
+                }
+                
+                // Box B
+                drawSubBox(ctx, 50, gy+50, wB, rowH, qData.itemB.count, qData.itemB.color, qData.itemB.icon, isCut);
+
+                // Scissor
+                ctx.beginPath(); ctx.moveTo(cutState.x, gy-10); ctx.lineTo(cutState.x, gy+groupH+10);
+                ctx.strokeStyle = isCut ? "#EF4444" : "#CBD5E1"; 
+                if(dragIdx === i) ctx.strokeStyle = "#EF4444"; // Highlight active
+                ctx.setLineDash([5,3]); ctx.lineWidth=3; ctx.stroke(); ctx.setLineDash([]);
+                
+                ctx.font = "20px Arial"; ctx.textAlign = "center"; 
+                ctx.fillText("✂️", cutState.x, gy+groupH/2);
+                
+                // Brace text if cut
+                if(isCut) {
+                    ctx.fillStyle = "#EF4444"; ctx.font = "bold 14px Arial";
+                    ctx.fillText(qData.itemA.count - qData.itemB.count, 50+wB+(wA-wB)/2, gy-5);
+                }
+            }
+            requestAnimationFrame(render);
+        };
+        render();
+    }, [scissors, qData, dragIdx]);
+
+    // Interact Logic - Fixed for Position
+    const getDragIndex = (y, rect) => {
+        const groupH = 40*2 + 10; // BoxH*2 + Gap
+        const rowGap = 40;
+        const totalH = qData.bagCount * groupH + (qData.bagCount-1)*rowGap;
+        const startY = (400 - totalH)/2;
+        
+        // Convert canvas Y to visual group index
+        // Each group occupies space from startY + i*(groupH+rowGap) to ... + groupH
+        const relY = y * (400/rect.height); // Scale Y to canvas coords
+
+        for(let i=0; i<qData.bagCount; i++) {
+            const gy = startY + i*(groupH+rowGap);
+            // Detection zone: roughly from top of group to bottom of group
+            if(relY >= gy - 20 && relY <= gy + groupH + 20) {
+                return i;
+            }
+        }
+        return null;
+    };
+
+    const handleInteract = (e) => {
+        if(!allowInteract) return;
+        const rect = canvasRef.current.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        const x = (clientX - rect.left) * (600/rect.width);
+        
+        if(e.type === 'mousedown' || e.type === 'touchstart') {
+            const idx = getDragIndex(clientY - rect.top, rect);
+            if(idx !== null) {
+                // Check X distance to scissor
+                const sX = scissors[idx].x;
+                if(Math.abs(x - sX) < 50) { // Tolerant hit detection
+                    setDragIdx(idx);
+                }
+            }
+        } else if ((e.type === 'mousemove' || e.type === 'touchmove') && dragIdx !== null) {
+            let newX = Math.max(50, Math.min(x, 50+350));
+            // Snap logic (Bidirectional)
+            let isSnap = false;
+            if(Math.abs(newX - targetX) < 15) { newX = targetX; isSnap = true; }
+            
+            setScissors(prev => {
+                const n = [...prev];
+                n[dragIdx] = { x: newX, isCut: isSnap };
+                return n;
+            });
+        } else {
+            setDragIdx(null);
+        }
+    };
+
+    return <canvas ref={canvasRef} width={600} height={400} className="w-full bg-white rounded-xl border cursor-scissor"
+        onMouseDown={handleInteract} onMouseMove={handleInteract} onMouseUp={handleInteract}
+        onTouchStart={handleInteract} onTouchMove={handleInteract} onTouchEnd={handleInteract}
+    />;
+};
+
+// ==========================================
+// 主程式邏輯
+// ==========================================
+
+const App = () => {
+    const [level1, setLevel1] = useState('menu'); 
+    const [level2, setLevel2] = useState('teaching'); 
+    
+    // 練習/挑戰狀態
+    const [questions, setQuestions] = useState([]);
+    const [qIndex, setQIndex] = useState(0);
+    const [feedback, setFeedback] = useState(null); 
+    const [showDiagram, setShowDiagram] = useState(false);
+    const [triggerAnim, setTriggerAnim] = useState(false);
+    const [inputs, setInputs] = useState({ n1: '', n2: '', n3: '', ans: '' });
+    const [sticker, setSticker] = useState(null);
+    const [encourageMsg, setEncourageMsg] = useState("");
+
+    // 教學狀態 (動態連結)
+    const [teachIdx, setTeachIdx] = useState(0);
+    const [canvasStats, setCanvasStats] = useState({ merged:0, unmerged:0, total:0, cut:0, uncut:0 }); // Shared stats object
+
+    // --- 初始化 ---
+    const startPractice = (type) => {
+        let pool = [];
+        if (type === 'add') pool = ADD_PRACTICE;
+        else if (type === 'sub') pool = SUB_PRACTICE;
+        else pool = [...ADD_PRACTICE, ...SUB_PRACTICE]; 
+
+        const shuffled = [...pool].sort(() => 0.5 - Math.random()).slice(0, 4);
+        setQuestions(shuffled);
+        setQIndex(0);
+        resetRound();
+        setLevel2('practice');
+    };
+
+    const resetRound = () => {
+        setFeedback(null);
+        setInputs({ n1: '', n2: '', n3: '', ans: '' });
+        setShowDiagram(false);
+        setTriggerAnim(false);
+        setSticker(null);
+    };
+
+    const handleInput = (k, v) => setInputs(p => ({...p, [k]: v}));
+
+    const checkAnswer = () => {
+        const q = questions[qIndex];
+        const v1 = parseInt(inputs.n1);
+        const v2 = parseInt(inputs.n2);
+        const v3 = parseInt(inputs.n3);
+        const vAns = parseInt(inputs.ans);
+
+        let isCorrect = false;
+        if (q.type === 'add') {
+            const correctSum = (q.itemA.count + q.itemB.count) * q.bagCount;
+            const itemMatch = (v1 === q.itemA.count && v2 === q.itemB.count) || (v1 === q.itemB.count && v2 === q.itemA.count);
+            if (itemMatch && v3 === q.bagCount && vAns === correctSum) isCorrect = true;
+        } else {
+            const big = Math.max(q.itemA.count, q.itemB.count);
+            const small = Math.min(q.itemA.count, q.itemB.count);
+            const correctDiff = (big - small) * q.bagCount;
+            if (v1 === big && v2 === small && v3 === q.bagCount && vAns === correctDiff) isCorrect = true;
+        }
+
+        if (isCorrect) {
+            setFeedback('correct');
+            playSound('correct');
+            setTriggerAnim(true);
+            setShowDiagram(true);
+            setSticker(PRAISE_STICKERS[Math.floor(Math.random()*PRAISE_STICKERS.length)]);
+        } else {
+            setFeedback('error');
+            playSound('error');
+            setEncourageMsg(ENCOURAGE_TEXTS[Math.floor(Math.random()*ENCOURAGE_TEXTS.length)]);
+        }
+    };
+
+    const currentQ = questions[qIndex];
+    const currentTeachQ = level1 === 'add' ? ADD_TEACHING[teachIdx] : SUB_TEACHING[teachIdx];
+
+    // --- Render Components ---
+    const renderNav = () => (
+        <div className="flex justify-between items-center bg-white p-4 rounded-xl shadow-sm mb-4">
+            <button onClick={() => setLevel1('menu')} className="text-slate-500 hover:text-slate-700 font-bold flex items-center gap-1">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg> 首頁
+            </button>
+            <div className="font-bold text-xl text-slate-800">
+                {level1 === 'add' ? '加法分配律' : level1 === 'sub' ? '減法分配律' : '🏆 綜合挑戰賽'}
+            </div>
+            {level1 !== 'challenge' && (
+                <div className="flex bg-slate-100 p-1 rounded-lg">
+                    <button onClick={() => {setLevel2('teaching'); setTeachIdx(0);}} className={`px-4 py-1 rounded-md text-sm font-bold ${level2==='teaching' ? (level1==='add'?'bg-blue-500 text-white':'bg-rose-500 text-white') : 'text-slate-500'}`}>觀察</button>
+                    <button onClick={() => startPractice(level1)} className={`px-4 py-1 rounded-md text-sm font-bold ${level2==='practice' ? (level1==='add'?'bg-blue-500 text-white':'bg-rose-500 text-white') : 'text-slate-500'}`}>練習</button>
+                </div>
+            )}
+        </div>
+    );
+
+    const renderDynamicEquation = () => {
+        const Q = currentTeachQ;
+        if(level1 === 'add') {
+            const { unmerged, merged } = canvasStats;
+            if(!Q) return null;
+            // E.g. 3x3 + 5x3 + (3+5)x1
+            const parts = [];
+            if(unmerged > 0) {
+                parts.push(<span key="a" className="text-slate-500">{Q.itemA.count}×{unmerged} + {Q.itemB.count}×{unmerged}</span>);
+            }
+            if(merged > 0) {
+                if(parts.length > 0) parts.push(<span key="plus" className="mx-2">+</span>);
+                parts.push(<span key="m" className="text-blue-600 font-bold">({Q.itemA.count}+{Q.itemB.count})×{merged}</span>);
+            }
+            return <div className="text-xl">{parts.length>0 ? parts : "..."}</div>;
+        } else {
+            const { uncut, cut } = canvasStats;
+            if(!Q) return null;
+            const big = Math.max(Q.itemA.count, Q.itemB.count);
+            const small = Math.min(Q.itemA.count, Q.itemB.count);
+            const parts = [];
+            if(uncut > 0) {
+                parts.push(<span key="u" className="text-slate-500">{big}×{uncut} - {small}×{uncut}</span>);
+            }
+            if(cut > 0) {
+                if(parts.length > 0) parts.push(<span key="plus" className="mx-2">+</span>);
+                parts.push(<span key="c" className="text-rose-600 font-bold">({big}-{small})×{cut}</span>);
+            }
+            return <div className="text-xl">{parts.length>0 ? parts : "..."}</div>;
+        }
+    };
+
+    // --- Main Views ---
+
+    if (level1 === 'menu') {
+        return (
+            <div className="min-h-screen flex flex-col items-center justify-center bg-blue-50 p-4">
+                <h1 className="text-4xl font-extrabold text-slate-800 mb-8 tracking-tight">🎓 分配律大師</h1>
+                <div className="grid md:grid-cols-3 gap-6 w-full max-w-4xl">
+                    <div onClick={() => {setLevel1('add'); setLevel2('teaching'); setTeachIdx(0);}} className="home-card bg-white p-8 rounded-2xl shadow-xl cursor-pointer border-b-8 border-blue-200 hover:border-blue-400">
+                        <div className="text-6xl mb-4 text-center">➕</div>
+                        <h2 className="text-2xl font-bold text-blue-600 text-center mb-2">加法篇</h2>
+                        <p className="text-slate-500 text-center">合併計算更快速！<br/>(A + B) × C</p>
+                    </div>
+                    <div onClick={() => {setLevel1('sub'); setLevel2('teaching'); setTeachIdx(0);}} className="home-card bg-white p-8 rounded-2xl shadow-xl cursor-pointer border-b-8 border-rose-200 hover:border-rose-400">
+                        <div className="text-6xl mb-4 text-center">➖</div>
+                        <h2 className="text-2xl font-bold text-rose-600 text-center mb-2">減法篇</h2>
+                        <p className="text-slate-500 text-center">比較差異好簡單！<br/>(A - B) × C</p>
+                    </div>
+                    <div onClick={() => {setLevel1('challenge'); startPractice('mix');}} className="home-card bg-gradient-to-br from-yellow-100 to-orange-100 p-8 rounded-2xl shadow-xl cursor-pointer border-b-8 border-orange-300 hover:border-orange-500">
+                        <div className="text-6xl mb-4 text-center">🏆</div>
+                        <h2 className="text-2xl font-bold text-orange-600 text-center mb-2">綜合挑戰</h2>
+                        <p className="text-slate-600 text-center">加減混合大考驗！<br/>你是大師嗎？</p>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    // 教學模式視圖
+    if (level2 === 'teaching') {
+        const Q = currentTeachQ;
+        return (
+            <div className="min-h-screen p-4 max-w-5xl mx-auto">
+                {renderNav()}
+                <div className="grid md:grid-cols-12 gap-6">
+                    <div className="md:col-span-7 bg-white p-6 rounded-2xl shadow-sm border relative">
+                        <div className="flex justify-between items-center mb-4">
+                            <div className="font-bold text-slate-400 text-sm">範例 {teachIdx + 1} / 4：{Q.title}</div>
+                            <div className="flex gap-2">
+                                <button onClick={() => setTeachIdx(p => (p - 1 + 4) % 4)} className="nav-btn p-1 rounded bg-slate-100 hover:bg-slate-200" title="上一題">⬅️</button>
+                                <button onClick={() => setTeachIdx(p => (p + 1) % 4)} className="nav-btn p-1 rounded bg-slate-100 hover:bg-slate-200" title="下一題">➡️</button>
+                            </div>
+                        </div>
+                        <div className="bg-slate-50 p-4 rounded-lg text-lg text-slate-700 mb-4 font-medium leading-relaxed">
+                            {Q.desc}
+                        </div>
+                        {level1 === 'add' 
+                            ? <AdditionCanvas mode="teaching" qData={Q} allowInteract={true} onStatsUpdate={setCanvasStats} /> 
+                            : <SubtractionCanvas mode="teaching" qData={Q} allowInteract={true} onStatsUpdate={setCanvasStats} />}
+                        <p className="text-center text-slate-400 text-sm mt-2">
+                            {level1==='add' ? '💡 試著拖曳藍色袋子合併' : '💡 試著拖曳剪刀切除相同部分'}
+                        </p>
+                    </div>
+                    <div className="md:col-span-5 bg-white p-6 rounded-2xl shadow-sm border flex flex-col justify-center">
+                        <h3 className="text-xl font-bold text-slate-800 mb-4 border-b pb-2">🧮 數學觀察鏡</h3>
+                        <div className="text-center p-6 bg-slate-50 rounded-xl min-h-[100px] flex items-center justify-center">
+                            {renderDynamicEquation()}
+                        </div>
+                        <div className="mt-8 text-slate-600 leading-loose">
+                            <p>觀察看看：</p>
+                            <ul className="list-disc pl-5">
+                                <li>操作左邊的圖示，右邊的算式會跟著變！</li>
+                                <li>{level1==='add'?'把每包加起來，括號就出現了':'把每組切開來，括號就出現了'}</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    // 練習/挑戰模式視圖
+    const Q = currentQ;
+    if (!Q) return <div>Loading...</div>;
+
+    return (
+        <div className="min-h-screen p-4 max-w-5xl mx-auto">
+            {renderNav()}
+            <div className="grid md:grid-cols-12 gap-6">
+                
+                {/* 左側：互動區 */}
+                <div className="md:col-span-7 bg-white p-6 rounded-2xl shadow-sm border relative min-h-[500px]">
+                    <div className="flex justify-between mb-4 items-center">
+                        <span className="font-bold text-slate-400">第 {qIndex+1} / 4 題</span>
+                        <button onClick={()=>setShowDiagram(!showDiagram)} className="text-xs px-3 py-1 rounded-full border hover:bg-slate-50">
+                            {showDiagram ? '🙈 隱藏圖示' : '👁️ 顯示圖示線索'}
+                        </button>
+                    </div>
+                    
+                    <div className={`text-lg font-medium mb-6 leading-relaxed p-4 rounded-lg border-l-4 
+                        ${Q.type==='add'?'bg-blue-50 border-blue-400 text-blue-900':'bg-rose-50 border-rose-400 text-rose-900'}`}>
+                        {Q.desc}
+                    </div>
+
+                    <div className="relative">
+                        {Q.type === 'add' 
+                            ? <AdditionCanvas mode="practice" qData={Q} triggerAnim={triggerAnim} allowInteract={showDiagram} />
+                            : <SubtractionCanvas mode="practice" qData={Q} triggerAnim={triggerAnim} allowInteract={showDiagram} />
+                        }
+                        
+                        {/* 遮罩 - 完全不透明 */}
+                        {!showDiagram && !feedback && (
+                            <div className="absolute inset-0 bg-slate-100 flex flex-col items-center justify-center rounded-xl z-10 opacity-100 border-2 border-slate-200">
+                                <span className="text-5xl mb-4">🔒</span>
+                                <span className="text-slate-500 font-bold text-lg">請先嘗試閱讀文字解題</span>
+                                <span className="text-slate-400 text-sm mt-2">卡關時可點擊右上角打開圖示</span>
+                            </div>
+                        )}
+
+                        {/* 獎勵貼圖 */}
+                        {feedback === 'correct' && sticker && (
+                            <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-9xl animate-pop drop-shadow-2xl z-20">
+                                {sticker}
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* 右側：作答區 */}
+                <div className="md:col-span-5 bg-white p-6 rounded-2xl shadow-lg border border-slate-200 flex flex-col justify-center">
+                    <div className="text-center mb-6">
+                        <h3 className="text-xl font-bold text-slate-700">列出算式</h3>
+                        <p className="text-sm text-slate-400">請根據題目填入正確數字</p>
+                    </div>
+
+                    <div className="flex items-center justify-center flex-wrap gap-2 text-2xl font-serif text-slate-700 mb-8">
+                        <span>(</span>
+                        <input type="number" className={`w-16 h-16 math-input text-2xl ${feedback}`} value={inputs.n1} onChange={e=>handleInput('n1',e.target.value)} placeholder="?" disabled={feedback==='correct'}/>
+                        <span>{Q.type==='add'?'+':'-'}</span>
+                        <input type="number" className={`w-16 h-16 math-input text-2xl ${feedback}`} value={inputs.n2} onChange={e=>handleInput('n2',e.target.value)} placeholder="?" disabled={feedback==='correct'}/>
+                        <span>)</span>
+                        <span>×</span>
+                        <input type="number" className={`w-16 h-16 math-input text-2xl ${feedback}`} value={inputs.n3} onChange={e=>handleInput('n3',e.target.value)} placeholder="?" disabled={feedback==='correct'}/>
+                        <span>=</span>
+                        <input type="number" className={`w-20 h-16 math-input text-2xl bg-slate-50 ${feedback==='correct'?'text-green-600':''}`} value={inputs.ans} onChange={e=>handleInput('ans',e.target.value)} placeholder="?" disabled={feedback==='correct'}/>
+                    </div>
+
+                    {feedback !== 'correct' ? (
+                        <div className="space-y-4">
+                            <button onClick={checkAnswer} className="w-full bg-slate-800 hover:bg-slate-900 text-white text-lg font-bold py-4 rounded-xl shadow-lg transition-transform active:scale-95">
+                                檢查答案
+                            </button>
+                            {feedback === 'error' && (
+                                <div className="text-center text-rose-500 font-bold animate-pulse">
+                                    {encourageMsg}
+                                </div>
+                            )}
+                        </div>
+                    ) : (
+                        <button onClick={() => {
+                            if(qIndex < 3) { setQIndex(p=>p+1); resetRound(); }
+                            else { alert("恭喜完成本輪挑戰！"); setLevel1('menu'); }
+                        }} className="w-full bg-green-500 hover:bg-green-600 text-white text-lg font-bold py-4 rounded-xl shadow-lg animate-bounce">
+                            {qIndex < 3 ? "太棒了！下一題 ➜" : "完成挑戰！回首頁 🏠"}
+                        </button>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+
+</script>
+</body>
+</html>
